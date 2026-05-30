@@ -1,6 +1,13 @@
 import assert from "node:assert";
 import { describe, it } from "node:test";
-import { normalizeTerminalOutput, truncateToWidth, visibleWidth } from "../src/utils.ts";
+import {
+	extractSegments,
+	normalizeTerminalOutput,
+	sliceByColumn,
+	sliceWithWidth,
+	truncateToWidth,
+	visibleWidth,
+} from "../src/utils.ts";
 
 describe("truncateToWidth", () => {
 	it("keeps output within width for very large unicode input", () => {
@@ -58,6 +65,24 @@ describe("truncateToWidth", () => {
 describe("visibleWidth", () => {
 	it("counts tabs inline and skips ANSI inline", () => {
 		assert.strictEqual(visibleWidth("\t\x1b[31m界\x1b[0m"), 5);
+	});
+
+	it("keeps slice width accounting consistent for tabs", () => {
+		const text = "out 192M\t.pi/skill-tests/results-ha";
+		const sliced = sliceByColumn(text, 0, 10, true);
+		const slicedWithWidth = sliceWithWidth(text, 0, 10, true);
+
+		assert.ok(visibleWidth(sliced) <= 10);
+		assert.strictEqual(slicedWithWidth.text, sliced);
+		assert.strictEqual(slicedWithWidth.width, visibleWidth(sliced));
+	});
+
+	it("keeps overlay segment width accounting consistent for tabs", () => {
+		const text = "out 192M\t.pi/skill-tests/results-ha";
+		const segments = extractSegments(text, 10, 13, 10, true);
+
+		assert.strictEqual(segments.beforeWidth, visibleWidth(segments.before));
+		assert.strictEqual(segments.afterWidth, visibleWidth(segments.after));
 	});
 
 	it("keeps Thai and Lao AM clusters at their normal cell width", () => {

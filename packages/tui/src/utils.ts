@@ -28,6 +28,8 @@ function couldBeEmoji(segment: string): boolean {
 	);
 }
 
+const TAB_WIDTH = 3;
+
 // Regexes for character classification (same as string-width library)
 const zeroWidthRegex = /^(?:\p{Default_Ignorable_Code_Point}|\p{Control}|\p{Mark}|\p{Surrogate})+$/v;
 const leadingNonPrintingRegex = /^[\p{Default_Ignorable_Code_Point}\p{Control}\p{Format}\p{Mark}\p{Surrogate}]+/v;
@@ -87,7 +89,7 @@ function truncateFragmentToWidth(text: string, maxWidth: number): { text: string
 		}
 
 		if (text[i] === "\t") {
-			if (width + 3 > maxWidth) {
+			if (width + TAB_WIDTH > maxWidth) {
 				break;
 			}
 			if (pendingAnsi) {
@@ -95,7 +97,7 @@ function truncateFragmentToWidth(text: string, maxWidth: number): { text: string
 				pendingAnsi = "";
 			}
 			result += "\t";
-			width += 3;
+			width += TAB_WIDTH;
 			i++;
 			continue;
 		}
@@ -154,6 +156,10 @@ function finalizeTruncatedResult(
  * check to avoid running the RGI_Emoji regex unnecessarily.
  */
 function graphemeWidth(segment: string): number {
+	if (segment === "\t") {
+		return TAB_WIDTH;
+	}
+
 	// Zero-width clusters
 	if (zeroWidthRegex.test(segment)) {
 		return 0;
@@ -217,7 +223,7 @@ export function visibleWidth(str: string): number {
 	// Normalize: tabs to 3 spaces, strip ANSI escape codes
 	let clean = str;
 	if (str.includes("\t")) {
-		clean = clean.replace(/\t/g, "   ");
+		clean = clean.replace(/\t/g, " ".repeat(TAB_WIDTH));
 	}
 	if (clean.includes("\x1b")) {
 		// Strip supported ANSI/OSC/APC escape sequences in one pass.
@@ -938,18 +944,18 @@ export function truncateToWidth(
 			}
 
 			if (text[i] === "\t") {
-				if (keepContiguousPrefix && keptWidth + 3 <= targetWidth) {
+				if (keepContiguousPrefix && keptWidth + TAB_WIDTH <= targetWidth) {
 					if (pendingAnsi) {
 						result += pendingAnsi;
 						pendingAnsi = "";
 					}
 					result += "\t";
-					keptWidth += 3;
+					keptWidth += TAB_WIDTH;
 				} else {
 					keepContiguousPrefix = false;
 					pendingAnsi = "";
 				}
-				visibleSoFar += 3;
+				visibleSoFar += TAB_WIDTH;
 				if (visibleSoFar > maxWidth) {
 					overflowed = true;
 					break;
