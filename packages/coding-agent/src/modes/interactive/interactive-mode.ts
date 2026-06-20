@@ -1762,6 +1762,10 @@ export class InteractiveMode {
 		return this.session.getToolDefinition(toolName);
 	}
 
+	private getRegisteredToolRenderer(toolName: string) {
+		return this.session.extensionRunner.getToolRenderer(toolName);
+	}
+
 	/**
 	 * Set up keyboard shortcuts registered by extensions.
 	 */
@@ -3008,6 +3012,7 @@ export class InteractiveMode {
 									this.getRegisteredToolDefinition(content.name),
 									this.ui,
 									this.sessionManager.getCwd(),
+									this.getRegisteredToolRenderer(content.name),
 								);
 								component.setExpanded(this.toolOutputExpanded);
 								this.chatContainer.addChild(component);
@@ -3077,6 +3082,7 @@ export class InteractiveMode {
 						this.getRegisteredToolDefinition(event.toolName),
 						this.ui,
 						this.sessionManager.getCwd(),
+						this.getRegisteredToolRenderer(event.toolName),
 					);
 					component.setExpanded(this.toolOutputExpanded);
 					this.chatContainer.addChild(component);
@@ -3428,6 +3434,7 @@ export class InteractiveMode {
 							this.getRegisteredToolDefinition(content.name),
 							this.ui,
 							this.sessionManager.getCwd(),
+							this.getRegisteredToolRenderer(content.name),
 						);
 						component.setExpanded(this.toolOutputExpanded);
 						this.chatContainer.addChild(component);

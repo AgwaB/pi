@@ -40,6 +40,7 @@ import type {
 	MessageEndEvent,
 	MessageEndEventResult,
 	MessageRenderer,
+	ToolRenderer,
 	ProjectTrustContext,
 	ProjectTrustEvent,
 	ProjectTrustEventResult,
@@ -557,6 +558,17 @@ export class ExtensionRunner {
 	getMessageRenderer(customType: string): MessageRenderer | undefined {
 		for (const ext of this.extensions) {
 			const renderer = ext.messageRenderers.get(customType);
+			if (renderer) {
+				return renderer;
+			}
+		}
+		return undefined;
+	}
+
+	/** Get a display-only renderer override for a tool by name (first registration per name wins). */
+	getToolRenderer(toolName: string): ToolRenderer | undefined {
+		for (const ext of this.extensions) {
+			const renderer = ext.toolRenderers.get(toolName);
 			if (renderer) {
 				return renderer;
 			}

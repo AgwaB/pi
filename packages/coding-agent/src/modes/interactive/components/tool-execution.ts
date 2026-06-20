@@ -1,5 +1,5 @@
 import { Box, type Component, Container, getCapabilities, Image, Spacer, Text, type TUI } from "@earendil-works/pi-tui";
-import type { ToolDefinition, ToolRenderContext } from "../../../core/extensions/types.ts";
+import type { ToolDefinition, ToolRenderContext, ToolRenderer } from "../../../core/extensions/types.ts";
 import { createAllToolDefinitions, type ToolName } from "../../../core/tools/index.ts";
 import { getTextOutput as getRenderedTextOutput } from "../../../core/tools/render-utils.ts";
 import { convertToPng } from "../../../utils/image-convert.ts";
@@ -28,6 +28,7 @@ export class ToolExecutionComponent extends Container {
 	private isPartial = true;
 	private toolDefinition?: ToolDefinition<any, any>;
 	private builtInToolDefinition?: ToolDefinition<any, any>;
+	private toolRenderer?: ToolRenderer;
 	private ui: TUI;
 	private cwd: string;
 	private executionStarted = false;
@@ -48,6 +49,7 @@ export class ToolExecutionComponent extends Container {
 		toolDefinition: ToolDefinition<any, any> | undefined,
 		ui: TUI,
 		cwd: string,
+		toolRenderer?: ToolRenderer,
 	) {
 		super();
 		this.toolName = toolName;
@@ -59,6 +61,7 @@ export class ToolExecutionComponent extends Container {
 		this.imageWidthCells = options.imageWidthCells ?? 60;
 		this.ui = ui;
 		this.cwd = cwd;
+		this.toolRenderer = toolRenderer;
 
 		this.addChild(new Spacer(1));
 
@@ -79,37 +82,36 @@ export class ToolExecutionComponent extends Container {
 	}
 
 	private getCallRenderer(): ToolDefinition<any, any>["renderCall"] | undefined {
-		if (!this.builtInToolDefinition) {
-			return this.toolDefinition?.renderCall;
-		}
-		if (!this.toolDefinition) {
-			return this.builtInToolDefinition.renderCall;
-		}
-		return this.toolDefinition.renderCall ?? this.builtInToolDefinition.renderCall;
+		return (
+			this.toolRenderer?.renderCall ??
+			this.toolDefinition?.renderCall ??
+			this.builtInToolDefinition?.renderCall
+		);
 	}
 
 	private getResultRenderer(): ToolDefinition<any, any>["renderResult"] | undefined {
-		if (!this.builtInToolDefinition) {
-			return this.toolDefinition?.renderResult;
-		}
-		if (!this.toolDefinition) {
-			return this.builtInToolDefinition.renderResult;
-		}
-		return this.toolDefinition.renderResult ?? this.builtInToolDefinition.renderResult;
+		return (
+			this.toolRenderer?.renderResult ??
+			this.toolDefinition?.renderResult ??
+			this.builtInToolDefinition?.renderResult
+		);
 	}
 
 	private hasRendererDefinition(): boolean {
-		return this.builtInToolDefinition !== undefined || this.toolDefinition !== undefined;
+		return (
+			this.toolRenderer !== undefined ||
+			this.builtInToolDefinition !== undefined ||
+			this.toolDefinition !== undefined
+		);
 	}
 
 	private getRenderShell(): "default" | "self" {
-		if (!this.builtInToolDefinition) {
-			return this.toolDefinition?.renderShell ?? "default";
-		}
-		if (!this.toolDefinition) {
-			return this.builtInToolDefinition.renderShell ?? "default";
-		}
-		return this.toolDefinition.renderShell ?? this.builtInToolDefinition.renderShell ?? "default";
+		return (
+			this.toolRenderer?.renderShell ??
+			this.toolDefinition?.renderShell ??
+			this.builtInToolDefinition?.renderShell ??
+			"default"
+		);
 	}
 
 	private getRenderContext(lastComponent: Component | undefined): ToolRenderContext {

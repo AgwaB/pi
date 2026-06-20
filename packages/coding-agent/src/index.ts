@@ -97,6 +97,7 @@ export type {
 	LoadExtensionsResult,
 	LsToolCallEvent,
 	MessageRenderer,
+	ToolRenderer,
 	MessageRenderOptions,
 	ProjectTrustContext,
 	ProjectTrustEvent,

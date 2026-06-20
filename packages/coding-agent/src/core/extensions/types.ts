@@ -1143,6 +1143,17 @@ export type MessageRenderer<T = unknown> = (
 	theme: Theme,
 ) => Component | undefined;
 
+/**
+ * Display-only renderer override attached via registerToolRenderer(). Lets an
+ * extension re-skin another extension's (or a built-in) tool by name without
+ * owning its execute/parameters. The tool's own execution is unaffected.
+ */
+export interface ToolRenderer {
+	renderCall?: ToolDefinition["renderCall"];
+	renderResult?: ToolDefinition["renderResult"];
+	renderShell?: ToolDefinition["renderShell"];
+}
+
 // ============================================================================
 // Command Registration
 // ============================================================================
@@ -1266,6 +1277,8 @@ export interface ExtensionAPI {
 
 	/** Register a custom renderer for CustomMessageEntry. */
 	registerMessageRenderer<T = unknown>(customType: string, renderer: MessageRenderer<T>): void;
+	/** Register a display-only renderer override for any tool by name (preserves the tool's execute). */
+	registerToolRenderer(toolName: string, renderer: ToolRenderer): void;
 
 	// =========================================================================
 	// Actions
@@ -1644,6 +1657,7 @@ export interface Extension {
 	handlers: Map<string, HandlerFn[]>;
 	tools: Map<string, RegisteredTool>;
 	messageRenderers: Map<string, MessageRenderer>;
+	toolRenderers: Map<string, ToolRenderer>;
 	commands: Map<string, RegisteredCommand>;
 	flags: Map<string, ExtensionFlag>;
 	shortcuts: Map<KeyId, ExtensionShortcut>;
