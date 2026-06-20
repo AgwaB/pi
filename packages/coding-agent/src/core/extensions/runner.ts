@@ -31,6 +31,7 @@ import type {
 	ExtensionMode,
 	ExtensionRuntime,
 	ExtensionShortcut,
+	ExtensionUiConfig,
 	ExtensionUIContext,
 	InputEvent,
 	InputEventResult,
@@ -231,15 +232,18 @@ const noOpUIContext: ExtensionUIContext = {
 	confirm: async () => false,
 	input: async () => undefined,
 	notify: () => {},
+	appendStatus: () => {},
 	onTerminalInput: () => () => {},
 	setStatus: () => {},
 	setWorkingMessage: () => {},
 	setWorkingVisible: () => {},
 	setWorkingIndicator: () => {},
 	setHiddenThinkingLabel: () => {},
+	setBuiltinMessageRenderer: () => {},
 	setWidget: () => {},
 	setFooter: () => {},
 	setHeader: () => {},
+	setSidePanel: () => {},
 	setTitle: () => {},
 	custom: async () => undefined as never,
 	pasteToEditor: () => {},
@@ -275,6 +279,11 @@ export class ExtensionRunner {
 	private waitForIdleFn: () => Promise<void> = async () => {};
 	private abortFn: () => void = () => {};
 	private hasPendingMessagesFn: () => boolean = () => false;
+	private getPendingMessageCountFn: () => number = () => 0;
+	private getPendingMessagesFn: () => { steering: readonly string[]; followUp: readonly string[] } = () => ({
+		steering: [],
+		followUp: [],
+	});
 	private getContextUsageFn: () => ContextUsage | undefined = () => undefined;
 	private compactFn: (options?: CompactOptions) => void = () => {};
 	private getSystemPromptFn: () => string = () => "";
@@ -335,6 +344,8 @@ export class ExtensionRunner {
 		this.getSignalFn = contextActions.getSignal;
 		this.abortFn = contextActions.abort;
 		this.hasPendingMessagesFn = contextActions.hasPendingMessages;
+		this.getPendingMessageCountFn = contextActions.getPendingMessageCount;
+		this.getPendingMessagesFn = contextActions.getPendingMessages;
 		this.shutdownHandler = contextActions.shutdown;
 		this.getContextUsageFn = contextActions.getContextUsage;
 		this.compactFn = contextActions.compact;
@@ -602,6 +613,13 @@ export class ExtensionRunner {
 		return this.resolveRegisteredCommands().find((command) => command.invocationName === name);
 	}
 
+	getUiConfig(): ExtensionUiConfig {
+		return this.extensions.reduce<ExtensionUiConfig>(
+			(config, extension) => ({ ...config, ...extension.uiConfig }),
+			{},
+		);
+	}
+
 	/**
 	 * Request a graceful shutdown. Called by extension tools and event handlers.
 	 * The actual shutdown behavior is provided by the mode via bindExtensions().
@@ -665,6 +683,14 @@ export class ExtensionRunner {
 			hasPendingMessages: () => {
 				runner.assertActive();
 				return runner.hasPendingMessagesFn();
+			},
+			getPendingMessageCount: () => {
+				runner.assertActive();
+				return runner.getPendingMessageCountFn();
+			},
+			getPendingMessages: () => {
+				runner.assertActive();
+				return runner.getPendingMessagesFn();
 			},
 			shutdown: () => {
 				runner.assertActive();

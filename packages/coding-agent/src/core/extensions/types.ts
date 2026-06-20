@@ -116,6 +116,33 @@ export interface WorkingIndicatorOptions {
 /** Wrap the current autocomplete provider with additional behavior. */
 export type AutocompleteProviderFactory = (current: AutocompleteProvider) => AutocompleteProvider;
 export type EditorFactory = (tui: TUI, theme: EditorTheme, keybindings: KeybindingsManager) => EditorComponent;
+export type SidePanelFactory = (tui: TUI, theme: Theme) => Component & { dispose?(): void };
+
+/** Built-in transcript message roles that extensions may restyle in interactive mode. */
+export type BuiltinMessageRenderRole = "user" | "assistant";
+
+/** Runtime display state passed to built-in transcript message renderers. */
+export interface BuiltinMessageRenderOptions {
+	/** Current global expansion state used by transcript components. */
+	expanded: boolean;
+	/** Whether assistant thinking blocks are hidden by the user's settings. */
+	hideThinkingBlock: boolean;
+	/** Label to show when thinking blocks are hidden. */
+	hiddenThinkingLabel: string;
+}
+
+/** Renderer for built-in user/assistant transcript messages. Return undefined to use Pi's default component. */
+export type BuiltinMessageRenderer = (
+	message: AgentMessage,
+	options: BuiltinMessageRenderOptions,
+	theme: Theme,
+) => Component | undefined;
+
+/** Registration-time UI preferences. Interactive mode reads these before startup chrome is rendered. */
+export interface ExtensionUiConfig {
+	/** Suppress built-in startup chrome: model scope, help header, resource listings, changelog, and update notices. */
+	quietStartup?: boolean;
+}
 
 /**
  * UI context for extensions to request interactive UI.
@@ -133,6 +160,14 @@ export interface ExtensionUIContext {
 
 	/** Show a notification to the user. */
 	notify(message: string, type?: "info" | "warning" | "error"): void;
+
+	/**
+	 * Append a visual-only status/event line to the transcript/status area.
+	 * Unlike extension custom messages, this does not mutate session history or LLM context.
+	 * Interactive mode appends a line instead of replacing the previous status message;
+	 * non-interactive modes may mirror it as a UI event or no-op.
+	 */
+	appendStatus(message: string, type?: "info" | "warning" | "error"): void;
 
 	/** Listen to raw terminal input (interactive mode only). Returns an unsubscribe function. */
 	onTerminalInput(handler: TerminalInputHandler): () => void;
@@ -159,6 +194,12 @@ export interface ExtensionUIContext {
 	/** Set the label shown for hidden thinking blocks. Call with no argument to restore default. */
 	setHiddenThinkingLabel(label?: string): void;
 
+	/**
+	 * Set a renderer for built-in transcript messages, or undefined to restore Pi's default renderer.
+	 * Interactive mode only; RPC/print modes ignore this hook.
+	 */
+	setBuiltinMessageRenderer(role: BuiltinMessageRenderRole, renderer: BuiltinMessageRenderer | undefined): void;
+
 	/** Set a widget to display above or below the editor. Accepts string array or component factory. */
 	setWidget(key: string, content: string[] | undefined, options?: ExtensionWidgetOptions): void;
 	setWidget(
@@ -181,6 +222,9 @@ export interface ExtensionUIContext {
 
 	/** Set a custom header component (shown at startup, above chat), or undefined to restore the built-in header. */
 	setHeader(factory: ((tui: TUI, theme: Theme) => Component & { dispose?(): void }) | undefined): void;
+
+	/** Set a persistent right-side panel beside the transcript, or undefined to restore full-width chat. */
+	setSidePanel(factory: SidePanelFactory | undefined): void;
 
 	/** Set the terminal window/tab title. */
 	setTitle(title: string): void;
@@ -292,6 +336,11 @@ export interface CompactOptions {
 	onError?: (error: Error) => void;
 }
 
+export interface PendingMessagesSnapshot {
+	steering: readonly string[];
+	followUp: readonly string[];
+}
+
 /**
  * Context passed to extension event handlers.
  */
@@ -322,6 +371,10 @@ export interface ExtensionContext {
 	abort(): void;
 	/** Whether there are queued messages waiting */
 	hasPendingMessages(): boolean;
+	/** Exact count of queued messages waiting, when the runtime tracks it. */
+	getPendingMessageCount(): number;
+	/** Read-only queued message snapshot, when the runtime tracks queued text. */
+	getPendingMessages(): PendingMessagesSnapshot;
 	/** Gracefully shutdown pi and exit. Available in all contexts. */
 	shutdown(): void;
 	/** Get current context usage for the active model. */
@@ -1172,6 +1225,13 @@ export interface ExtensionAPI {
 	): void;
 
 	// =========================================================================
+	// UI Registration
+	// =========================================================================
+
+	/** Configure UI preferences that must be known before extension event handlers run. */
+	configureUi(options: ExtensionUiConfig): void;
+
+	// =========================================================================
 	// Command, Shortcut, Flag Registration
 	// =========================================================================
 
@@ -1534,6 +1594,8 @@ export interface ExtensionContextActions {
 	getSignal: () => AbortSignal | undefined;
 	abort: () => void;
 	hasPendingMessages: () => boolean;
+	getPendingMessageCount: () => number;
+	getPendingMessages: () => PendingMessagesSnapshot;
 	shutdown: () => void;
 	getContextUsage: () => ContextUsage | undefined;
 	compact: (options?: CompactOptions) => void;
@@ -1578,6 +1640,7 @@ export interface Extension {
 	path: string;
 	resolvedPath: string;
 	sourceInfo: SourceInfo;
+	uiConfig: ExtensionUiConfig;
 	handlers: Map<string, HandlerFn[]>;
 	tools: Map<string, RegisteredTool>;
 	messageRenderers: Map<string, MessageRenderer>;

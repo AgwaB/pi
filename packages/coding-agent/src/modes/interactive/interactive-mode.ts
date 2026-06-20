@@ -45,6 +45,7 @@ import {
 	Text,
 	TruncatedText,
 	TUI,
+	truncateToWidth,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
 import chalk from "chalk";
@@ -63,6 +64,8 @@ import { type AgentSession, type AgentSessionEvent, parseSkillBlock } from "../.
 import { type AgentSessionRuntime, SessionImportFileNotFoundError } from "../../core/agent-session-runtime.ts";
 import type {
 	AutocompleteProviderFactory,
+	BuiltinMessageRenderer,
+	BuiltinMessageRenderRole,
 	EditorFactory,
 	ExtensionCommandContext,
 	ExtensionContext,
@@ -150,6 +153,57 @@ interface Expandable {
 
 function isExpandable(obj: unknown): obj is Expandable {
 	return typeof obj === "object" && obj !== null && "setExpanded" in obj && typeof obj.setExpanded === "function";
+}
+
+function padRenderedLine(line: string, width: number): string {
+	const truncated = truncateToWidth(line, width, "…");
+	return `${truncated}${" ".repeat(Math.max(0, width - visibleWidth(truncated)))}`;
+}
+
+class SidePanelWorkspaceComponent implements Component {
+	private readonly main: Component;
+	private readonly getSidePanel: () => Component | undefined;
+
+	constructor(main: Component, getSidePanel: () => Component | undefined) {
+		this.main = main;
+		this.getSidePanel = getSidePanel;
+	}
+
+	invalidate(): void {
+		this.main.invalidate?.();
+		this.getSidePanel()?.invalidate?.();
+	}
+
+	render(width: number): string[] {
+		const sidePanel = this.getSidePanel();
+		if (!sidePanel || width < 88) return this.main.render(width);
+
+		const sideWidth = Math.min(34, Math.max(26, Math.floor(width * 0.28)));
+		const gapWidth = 2;
+		const mainWidth = Math.max(1, width - sideWidth - gapWidth);
+		const mainLines = this.main.render(mainWidth);
+		const sideLines = sidePanel.render(sideWidth);
+		const lines: string[] = [];
+		const pairedHeight = Math.min(mainLines.length, sideLines.length);
+
+		for (let index = 0; index < pairedHeight; index += 1) {
+			const left = padRenderedLine(mainLines[index] ?? "", mainWidth);
+			const right = truncateToWidth(sideLines[index] ?? "", sideWidth, "…", true);
+			lines.push(`${left}${" ".repeat(gapWidth)}${right}`);
+		}
+
+		for (let index = pairedHeight; index < sideLines.length; index += 1) {
+			const left = " ".repeat(mainWidth);
+			const right = truncateToWidth(sideLines[index] ?? "", sideWidth, "…", true);
+			lines.push(`${left}${" ".repeat(gapWidth)}${right}`);
+		}
+
+		if (mainLines.length > pairedHeight) {
+			lines.push(...mainLines.slice(pairedHeight));
+		}
+
+		return lines;
+	}
 }
 
 class ExpandableText extends Text implements Expandable {
@@ -267,6 +321,7 @@ export class InteractiveMode {
 	private runtimeHost: AgentSessionRuntime;
 	private ui: TUI;
 	private chatContainer: Container;
+	private chatWorkspace: SidePanelWorkspaceComponent;
 	private pendingMessagesContainer: Container;
 	private statusContainer: Container;
 	private defaultEditor: CustomEditor;
@@ -303,7 +358,7 @@ export class InteractiveMode {
 	private lastStatusText: Text | undefined = undefined;
 
 	// Streaming message tracking
-	private streamingComponent: AssistantMessageComponent | undefined = undefined;
+	private streamingComponent: Component | undefined = undefined;
 	private streamingMessage: AssistantMessage | undefined = undefined;
 
 	// Tool execution tracking: toolCallId -> component
@@ -361,6 +416,9 @@ export class InteractiveMode {
 	// Custom footer from extension (undefined = use built-in footer)
 	private customFooter: (Component & { dispose?(): void }) | undefined = undefined;
 
+	// Extension-provided renderers for built-in transcript messages.
+	private builtinMessageRenderers = new Map<BuiltinMessageRenderRole, BuiltinMessageRenderer>();
+
 	// Header container that holds the built-in or custom header
 	private headerContainer: Container;
 
@@ -369,6 +427,9 @@ export class InteractiveMode {
 
 	// Custom header from extension (undefined = use built-in header)
 	private customHeader: (Component & { dispose?(): void }) | undefined = undefined;
+
+	// Custom side panel from extension (undefined = normal full-width chat)
+	private customSidePanel: (Component & { dispose?(): void }) | undefined = undefined;
 
 	private options: InteractiveModeOptions;
 	private autoTrustOnReloadCwd: string | undefined;
@@ -387,6 +448,14 @@ export class InteractiveMode {
 		return this.session.settingsManager;
 	}
 
+	private getExtensionQuietStartup(): boolean {
+		return this.session.extensionRunner.getUiConfig().quietStartup === true;
+	}
+
+	private shouldShowStartupChrome(): boolean {
+		return this.options.verbose || (!this.settingsManager.getQuietStartup() && !this.getExtensionQuietStartup());
+	}
+
 	constructor(runtimeHost: AgentSessionRuntime, options: InteractiveModeOptions = {}) {
 		this.runtimeHost = runtimeHost;
 		this.options = options;
@@ -402,6 +471,7 @@ export class InteractiveMode {
 		this.ui.setClearOnShrink(this.settingsManager.getClearOnShrink());
 		this.headerContainer = new Container();
 		this.chatContainer = new Container();
+		this.chatWorkspace = new SidePanelWorkspaceComponent(this.chatContainer, () => this.customSidePanel);
 		this.pendingMessagesContainer = new Container();
 		this.statusContainer = new Container();
 		this.widgetContainerAbove = new Container();
@@ -592,6 +662,9 @@ export class InteractiveMode {
 	}
 
 	private showStartupNoticesIfNeeded(): void {
+		if (this.getExtensionQuietStartup()) {
+			return;
+		}
 		if (this.startupNoticesShown) {
 			return;
 		}
@@ -634,7 +707,7 @@ export class InteractiveMode {
 		const [fdPath] = await Promise.all([ensureTool("fd"), ensureTool("rg")]);
 		this.fdPath = fdPath;
 
-		if (this.session.scopedModels.length > 0 && (this.options.verbose || !this.settingsManager.getQuietStartup())) {
+		if (this.session.scopedModels.length > 0 && this.shouldShowStartupChrome()) {
 			const modelList = this.session.scopedModels
 				.map((sm) => {
 					const thinkingStr = sm.thinkingLevel ? `:${sm.thinkingLevel}` : "";
@@ -652,7 +725,7 @@ export class InteractiveMode {
 		// Add header container as first child. Populate it after detectThemeIfUnset.
 		this.ui.addChild(this.headerContainer);
 
-		this.ui.addChild(this.chatContainer);
+		this.ui.addChild(this.chatWorkspace);
 		this.ui.addChild(this.pendingMessagesContainer);
 		this.ui.addChild(this.statusContainer);
 		this.renderWidgets(); // Initialize with default spacer
@@ -672,7 +745,7 @@ export class InteractiveMode {
 		await this.detectThemeIfUnset();
 
 		// Add header with keybindings from config (unless silenced)
-		if (this.options.verbose || !this.settingsManager.getQuietStartup()) {
+		if (this.shouldShowStartupChrome()) {
 			const logo = theme.bold(theme.fg("accent", APP_NAME)) + theme.fg("dim", ` v${this.version}`);
 
 			// Build startup instructions using keybinding hint helpers
@@ -775,26 +848,28 @@ export class InteractiveMode {
 	async run(): Promise<void> {
 		await this.init();
 
-		// Start version check asynchronously
-		checkForNewPiVersion(this.version).then((newRelease) => {
-			if (newRelease) {
-				this.showNewVersionNotification(newRelease);
-			}
-		});
+		if (!this.getExtensionQuietStartup()) {
+			// Start version check asynchronously
+			checkForNewPiVersion(this.version).then((newRelease) => {
+				if (newRelease) {
+					this.showNewVersionNotification(newRelease);
+				}
+			});
 
-		// Start package update check asynchronously
-		this.checkForPackageUpdates().then((updates) => {
-			if (updates.length > 0) {
-				this.showPackageUpdateNotification(updates);
-			}
-		});
+			// Start package update check asynchronously
+			this.checkForPackageUpdates().then((updates) => {
+				if (updates.length > 0) {
+					this.showPackageUpdateNotification(updates);
+				}
+			});
 
-		// Check tmux keyboard setup asynchronously
-		this.checkTmuxKeyboardSetup().then((warning) => {
-			if (warning) {
-				this.showWarning(warning);
-			}
-		});
+			// Check tmux keyboard setup asynchronously
+			this.checkTmuxKeyboardSetup().then((warning) => {
+				if (warning) {
+					this.showWarning(warning);
+				}
+			});
+		}
 
 		// Show startup warnings
 		const { migratedProviders, modelFallbackMessage, initialMessage, initialImages, initialMessages } = this.options;
@@ -1343,7 +1418,14 @@ export class InteractiveMode {
 		force?: boolean;
 		showDiagnosticsWhenQuiet?: boolean;
 	}): void {
-		const showListing = options?.force || this.options.verbose || !this.settingsManager.getQuietStartup();
+		const extensionQuietStartup =
+			(
+				this as unknown as {
+					session?: { extensionRunner?: { getUiConfig?: () => { quietStartup?: boolean } } };
+				}
+			).session?.extensionRunner?.getUiConfig?.().quietStartup === true;
+		const showListing =
+			options?.force || this.options.verbose || (!this.settingsManager.getQuietStartup() && !extensionQuietStartup);
 		const showDiagnostics = showListing || options?.showDiagnosticsWhenQuiet === true;
 		if (!showListing && !showDiagnostics) {
 			return;
@@ -1703,6 +1785,8 @@ export class InteractiveMode {
 				this.restoreQueuedMessagesToEditor({ abort: true });
 			},
 			hasPendingMessages: () => this.session.pendingMessageCount > 0,
+			getPendingMessageCount: () => this.session.pendingMessageCount,
+			getPendingMessages: () => this.getAllQueuedMessages(),
 			shutdown: () => {
 				this.shutdownRequested = true;
 			},
@@ -1795,10 +1879,98 @@ export class InteractiveMode {
 				child.setHiddenThinkingLabel(this.hiddenThinkingLabel);
 			}
 		}
-		if (this.streamingComponent) {
+		if (this.streamingComponent instanceof AssistantMessageComponent) {
 			this.streamingComponent.setHiddenThinkingLabel(this.hiddenThinkingLabel);
 		}
+		if (this.builtinMessageRenderers.has("assistant")) {
+			this.rebuildChatFromMessages();
+		}
 		this.ui.requestRender();
+	}
+
+	private setBuiltinMessageRenderer(
+		role: BuiltinMessageRenderRole,
+		renderer: BuiltinMessageRenderer | undefined,
+	): void {
+		if (renderer) {
+			this.builtinMessageRenderers.set(role, renderer);
+		} else {
+			this.builtinMessageRenderers.delete(role);
+		}
+		this.rebuildChatFromMessages();
+		this.ui.requestRender();
+	}
+
+	private clearBuiltinMessageRenderers(): void {
+		if (this.builtinMessageRenderers.size === 0) return;
+		this.builtinMessageRenderers.clear();
+		this.rebuildChatFromMessages();
+	}
+
+	private renderBuiltinMessage(
+		role: BuiltinMessageRenderRole,
+		message: AgentMessage,
+		fallback: () => Component,
+	): Component {
+		const renderer = this.builtinMessageRenderers.get(role);
+		if (renderer) {
+			try {
+				const component = renderer(
+					message,
+					{
+						expanded: this.toolOutputExpanded,
+						hideThinkingBlock: this.hideThinkingBlock,
+						hiddenThinkingLabel: this.hiddenThinkingLabel,
+					},
+					theme,
+				);
+				if (component) {
+					if (isExpandable(component)) {
+						component.setExpanded(this.toolOutputExpanded);
+					}
+					return component;
+				}
+			} catch {
+				// Fall back to Pi's default renderer if an extension renderer fails.
+			}
+		}
+		return fallback();
+	}
+
+	private createAssistantMessageComponent(message: AssistantMessage): Component {
+		return this.renderBuiltinMessage(
+			"assistant",
+			message,
+			() =>
+				new AssistantMessageComponent(
+					message,
+					this.hideThinkingBlock,
+					this.getMarkdownThemeWithSettings(),
+					this.hiddenThinkingLabel,
+				),
+		);
+	}
+
+	private updateStreamingAssistantComponent(message: AssistantMessage): void {
+		if (!this.builtinMessageRenderers.has("assistant") && this.streamingComponent instanceof AssistantMessageComponent) {
+			this.streamingComponent.updateContent(message);
+			return;
+		}
+
+		const nextComponent = this.createAssistantMessageComponent(message);
+		const previousComponent = this.streamingComponent;
+		if (previousComponent) {
+			const index = this.chatContainer.children.indexOf(previousComponent);
+			(previousComponent as Component & { dispose?(): void }).dispose?.();
+			if (index !== -1) {
+				this.chatContainer.children[index] = nextComponent;
+			} else {
+				this.chatContainer.addChild(nextComponent);
+			}
+		} else {
+			this.chatContainer.addChild(nextComponent);
+		}
+		this.streamingComponent = nextComponent;
 	}
 
 	/**
@@ -1872,7 +2044,9 @@ export class InteractiveMode {
 		this.clearExtensionTerminalInputListeners();
 		this.setExtensionFooter(undefined);
 		this.setExtensionHeader(undefined);
+		this.setExtensionSidePanel(undefined);
 		this.clearExtensionWidgets();
+		this.clearBuiltinMessageRenderers();
 		this.footerDataProvider.clearExtensionStatuses();
 		this.footer.invalidate();
 		this.autocompleteProviderWrappers = [];
@@ -1961,6 +2135,15 @@ export class InteractiveMode {
 	/**
 	 * Set a custom header component, or restore the built-in header.
 	 */
+	private setExtensionSidePanel(factory: ((tui: TUI, thm: Theme) => Component & { dispose?(): void }) | undefined): void {
+		if (this.customSidePanel?.dispose) {
+			this.customSidePanel.dispose();
+		}
+
+		this.customSidePanel = factory ? factory(this.ui, theme) : undefined;
+		this.ui.requestRender();
+	}
+
 	private setExtensionHeader(factory: ((tui: TUI, thm: Theme) => Component & { dispose?(): void }) | undefined): void {
 		// Header may not be initialized yet if called during early initialization
 		if (!this.builtInHeader) {
@@ -2044,6 +2227,7 @@ export class InteractiveMode {
 			confirm: (title, message, opts) => this.showExtensionConfirm(title, message, opts),
 			input: (title, placeholder, opts) => this.showExtensionInput(title, placeholder, opts),
 			notify: (message, type) => this.showExtensionNotify(message, type),
+			appendStatus: (message, type) => this.showExtensionAppendStatus(message, type),
 			onTerminalInput: (handler) => this.addExtensionTerminalInputListener(handler),
 			setStatus: (key, text) => this.setExtensionStatus(key, text),
 			setWorkingMessage: (message) => {
@@ -2055,9 +2239,11 @@ export class InteractiveMode {
 			setWorkingVisible: (visible) => this.setWorkingVisible(visible),
 			setWorkingIndicator: (options) => this.setWorkingIndicator(options),
 			setHiddenThinkingLabel: (label) => this.setHiddenThinkingLabel(label),
+			setBuiltinMessageRenderer: (role, renderer) => this.setBuiltinMessageRenderer(role, renderer),
 			setWidget: (key, content, options) => this.setExtensionWidget(key, content, options),
 			setFooter: (factory) => this.setExtensionFooter(factory),
 			setHeader: (factory) => this.setExtensionHeader(factory),
+			setSidePanel: (factory) => this.setExtensionSidePanel(factory),
 			setTitle: (title) => this.ui.terminal.setTitle(title),
 			custom: (factory, options) => this.showExtensionCustom(factory, options),
 			pasteToEditor: (text) => this.editor.handleInput(`\x1b[200~${text}\x1b[201~`),
@@ -2344,6 +2530,10 @@ export class InteractiveMode {
 		} else {
 			this.showStatus(message);
 		}
+	}
+
+	private showExtensionAppendStatus(message: string, type?: "info" | "warning" | "error"): void {
+		this.showStatus(message, { replacePrevious: false, type });
 	}
 
 	/** Show a custom component with keyboard focus. Overlay mode renders on top of existing content. */
@@ -2792,15 +2982,9 @@ export class InteractiveMode {
 					this.updatePendingMessagesDisplay();
 					this.ui.requestRender();
 				} else if (event.message.role === "assistant") {
-					this.streamingComponent = new AssistantMessageComponent(
-						undefined,
-						this.hideThinkingBlock,
-						this.getMarkdownThemeWithSettings(),
-						this.hiddenThinkingLabel,
-					);
 					this.streamingMessage = event.message;
+					this.streamingComponent = this.createAssistantMessageComponent(this.streamingMessage);
 					this.chatContainer.addChild(this.streamingComponent);
-					this.streamingComponent.updateContent(this.streamingMessage);
 					this.ui.requestRender();
 				}
 				break;
@@ -2808,7 +2992,7 @@ export class InteractiveMode {
 			case "message_update":
 				if (this.streamingComponent && event.message.role === "assistant") {
 					this.streamingMessage = event.message;
-					this.streamingComponent.updateContent(this.streamingMessage);
+					this.updateStreamingAssistantComponent(this.streamingMessage);
 
 					for (const content of this.streamingMessage.content) {
 						if (content.type === "toolCall") {
@@ -2853,7 +3037,7 @@ export class InteractiveMode {
 								: "Operation aborted";
 						this.streamingMessage.errorMessage = errorMessage;
 					}
-					this.streamingComponent.updateContent(this.streamingMessage);
+					this.updateStreamingAssistantComponent(this.streamingMessage);
 
 					if (this.streamingMessage.stopReason === "aborted" || this.streamingMessage.stopReason === "error") {
 						if (!errorMessage) {
@@ -3086,19 +3270,24 @@ export class InteractiveMode {
 	 * If multiple status messages are emitted back-to-back (without anything else being added to the chat),
 	 * we update the previous status line instead of appending new ones to avoid log spam.
 	 */
-	private showStatus(message: string): void {
+	private showStatus(
+		message: string,
+		options?: { replacePrevious?: boolean; type?: "info" | "warning" | "error" },
+	): void {
 		const children = this.chatContainer.children;
 		const last = children.length > 0 ? children[children.length - 1] : undefined;
 		const secondLast = children.length > 1 ? children[children.length - 2] : undefined;
+		const replacePrevious = options?.replacePrevious ?? true;
+		const tone = options?.type === "error" ? "error" : options?.type === "warning" ? "warning" : "dim";
 
-		if (last && secondLast && last === this.lastStatusText && secondLast === this.lastStatusSpacer) {
-			this.lastStatusText.setText(theme.fg("dim", message));
+		if (replacePrevious && last && secondLast && last === this.lastStatusText && secondLast === this.lastStatusSpacer) {
+			this.lastStatusText.setText(theme.fg(tone, message));
 			this.ui.requestRender();
 			return;
 		}
 
 		const spacer = new Spacer(1);
-		const text = new Text(theme.fg("dim", message), 1, 0);
+		const text = new Text(theme.fg(tone, message), 1, 0);
 		this.chatContainer.addChild(spacer);
 		this.chatContainer.addChild(text);
 		this.lastStatusSpacer = spacer;
@@ -3151,27 +3340,36 @@ export class InteractiveMode {
 					if (this.chatContainer.children.length > 0) {
 						this.chatContainer.addChild(new Spacer(1));
 					}
-					const skillBlock = parseSkillBlock(textContent);
-					if (skillBlock) {
-						// Render skill block (collapsible)
-						const component = new SkillInvocationMessageComponent(
-							skillBlock,
-							this.getMarkdownThemeWithSettings(),
+					if (this.builtinMessageRenderers.has("user")) {
+						const userComponent = this.renderBuiltinMessage(
+							"user",
+							message,
+							() => new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings()),
 						);
-						component.setExpanded(this.toolOutputExpanded);
-						this.chatContainer.addChild(component);
-						// Render user message separately if present
-						if (skillBlock.userMessage) {
-							this.chatContainer.addChild(new Spacer(1));
-							const userComponent = new UserMessageComponent(
-								skillBlock.userMessage,
+						this.chatContainer.addChild(userComponent);
+					} else {
+						const skillBlock = parseSkillBlock(textContent);
+						if (skillBlock) {
+							// Render skill block (collapsible)
+							const component = new SkillInvocationMessageComponent(
+								skillBlock,
 								this.getMarkdownThemeWithSettings(),
 							);
+							component.setExpanded(this.toolOutputExpanded);
+							this.chatContainer.addChild(component);
+							// Render user message separately if present
+							if (skillBlock.userMessage) {
+								this.chatContainer.addChild(new Spacer(1));
+								const userComponent = new UserMessageComponent(
+									skillBlock.userMessage,
+									this.getMarkdownThemeWithSettings(),
+								);
+								this.chatContainer.addChild(userComponent);
+							}
+						} else {
+							const userComponent = new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings());
 							this.chatContainer.addChild(userComponent);
 						}
-					} else {
-						const userComponent = new UserMessageComponent(textContent, this.getMarkdownThemeWithSettings());
-						this.chatContainer.addChild(userComponent);
 					}
 					if (options?.populateHistory) {
 						this.editor.addToHistory?.(textContent);
@@ -3180,12 +3378,7 @@ export class InteractiveMode {
 				break;
 			}
 			case "assistant": {
-				const assistantComponent = new AssistantMessageComponent(
-					message,
-					this.hideThinkingBlock,
-					this.getMarkdownThemeWithSettings(),
-					this.hiddenThinkingLabel,
-				);
+				const assistantComponent = this.createAssistantMessageComponent(message);
 				this.chatContainer.addChild(assistantComponent);
 				break;
 			}
@@ -3638,8 +3831,12 @@ export class InteractiveMode {
 
 		// If streaming, re-add the streaming component with updated visibility and re-render
 		if (this.streamingComponent && this.streamingMessage) {
-			this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
-			this.streamingComponent.updateContent(this.streamingMessage);
+			if (this.streamingComponent instanceof AssistantMessageComponent) {
+				this.streamingComponent.setHideThinkingBlock(this.hideThinkingBlock);
+				this.streamingComponent.updateContent(this.streamingMessage);
+			} else {
+				this.streamingComponent = this.createAssistantMessageComponent(this.streamingMessage);
+			}
 			this.chatContainer.addChild(this.streamingComponent);
 		}
 

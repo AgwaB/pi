@@ -37,6 +37,9 @@ export type {
 	BeforeAgentStartEventResult,
 	BeforeProviderRequestEvent,
 	BeforeProviderRequestEventResult,
+	BuiltinMessageRenderer,
+	BuiltinMessageRenderOptions,
+	BuiltinMessageRenderRole,
 	BuildSystemPromptOptions,
 	// Context
 	CompactOptions,

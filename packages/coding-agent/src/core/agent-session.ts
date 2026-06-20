@@ -2260,6 +2260,11 @@ export class AgentSession {
 					void this.abort();
 				},
 				hasPendingMessages: () => this.pendingMessageCount > 0,
+				getPendingMessageCount: () => this.pendingMessageCount,
+				getPendingMessages: () => ({
+					steering: this.getSteeringMessages(),
+					followUp: this.getFollowUpMessages(),
+				}),
 				shutdown: () => {
 					this._extensionShutdownHandler?.();
 				},

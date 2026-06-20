@@ -33,6 +33,7 @@ import type {
 	ExtensionAPI,
 	ExtensionFactory,
 	ExtensionRuntime,
+	ExtensionUiConfig,
 	LoadExtensionsResult,
 	MessageRenderer,
 	ProviderConfig,
@@ -182,6 +183,11 @@ function createExtensionAPI(
 ): ExtensionAPI {
 	const api = {
 		// Registration methods - write to extension
+		configureUi(options: ExtensionUiConfig): void {
+			runtime.assertActive();
+			extension.uiConfig = { ...extension.uiConfig, ...options };
+		},
+
 		on(event: string, handler: HandlerFn): void {
 			runtime.assertActive();
 			const list = extension.handlers.get(event) ?? [];
@@ -356,6 +362,7 @@ function createExtension(extensionPath: string, resolvedPath: string): Extension
 		path: extensionPath,
 		resolvedPath,
 		sourceInfo: createSyntheticSourceInfo(extensionPath, { source, baseDir }),
+		uiConfig: {},
 		handlers: new Map(),
 		tools: new Map(),
 		messageRenderers: new Map(),

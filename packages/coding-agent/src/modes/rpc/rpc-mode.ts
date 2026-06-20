@@ -159,6 +159,17 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			} as RpcExtensionUIRequest);
 		},
 
+		appendStatus(message: string, type?: "info" | "warning" | "error"): void {
+			// Fire and forget - no response needed
+			output({
+				type: "extension_ui_request",
+				id: crypto.randomUUID(),
+				method: "appendStatus",
+				message,
+				statusType: type,
+			} as RpcExtensionUIRequest);
+		},
+
 		onTerminalInput(): () => void {
 			// Raw terminal input not supported in RPC mode
 			return () => {};
@@ -191,6 +202,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 			// Hidden thinking label not supported in RPC mode - requires TUI message rendering access
 		},
 
+		setBuiltinMessageRenderer(): void {
+			// Built-in transcript message renderers are interactive TUI-only
+		},
+
 		setWidget(key: string, content: unknown, options?: ExtensionWidgetOptions): void {
 			// Only support string arrays in RPC mode - factory functions are ignored
 			if (content === undefined || Array.isArray(content)) {
@@ -212,6 +227,10 @@ export async function runRpcMode(runtimeHost: AgentSessionRuntime): Promise<neve
 
 		setHeader(_factory: unknown): void {
 			// Custom header not supported in RPC mode - requires TUI access
+		},
+
+		setSidePanel(_factory: unknown): void {
+			// Custom side panel not supported in RPC mode - requires TUI access
 		},
 
 		setTitle(title: string): void {

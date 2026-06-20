@@ -232,6 +232,13 @@ export type RpcExtensionUIRequest =
 	| {
 			type: "extension_ui_request";
 			id: string;
+			method: "appendStatus";
+			message: string;
+			statusType?: "info" | "warning" | "error";
+	  }
+	| {
+			type: "extension_ui_request";
+			id: string;
 			method: "setStatus";
 			statusKey: string;
 			statusText: string | undefined;
